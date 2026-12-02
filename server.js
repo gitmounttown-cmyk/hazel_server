@@ -16,10 +16,15 @@ const logFile = path.join(logDir, "app.log");
 const writeLog = (message) => {
   const timestamp = new Date().toISOString();
 
-  fs.appendFileSync(
+  fs.appendFile(
     logFile,
     `[${timestamp}] ${message}\n`,
-    "utf8"
+    "utf8",
+    (error) => {
+      if (error) {
+        originalError("Log write failed:", error.message);
+      }
+    }
   );
 };
 
@@ -53,38 +58,48 @@ console.error = (...args) => {
   originalError(...args);
 };
 
+require("dotenv").config();
+
 // ==========================================================
 // START APPLICATION
 // ==========================================================
 
-require("dotenv").config();
+const startServer = async () => {
+  try {
+    console.log("========================================");
+    console.log("Hazel application starting");
+    console.log(`Node version: ${process.version}`);
+    console.log(`Environment: ${process.env.NODE_ENV}`);
+    console.log(`Working directory: ${process.cwd()}`);
+    console.log(`__dirname: ${__dirname}`);
+    console.log(`PORT: ${process.env.PORT || 5004}`);
+    console.log("========================================");
 
-console.log("========================================");
-console.log("Hazel application starting");
-console.log(`Node version: ${process.version}`);
-console.log(`Environment: ${process.env.NODE_ENV}`);
-console.log(`Working directory: ${process.cwd()}`);
-console.log(`__dirname: ${__dirname}`);
-console.log(`PORT: ${process.env.PORT || 5004}`);
-console.log("========================================");
+    const connectDB = require("./src/config/db");
 
-try {
-  const app = require("./app");
-  const connectDB = require("./src/config/db");
+    console.log("Connecting to MongoDB...");
 
-  const PORT = process.env.PORT || 5004;
+    // Wait until MongoDB is connected
+    await connectDB();
 
-  console.log("App loaded successfully");
-  console.log("Connecting to MongoDB...");
+    console.log("MongoDB connection ready");
 
-  connectDB();
+    // Load app after database connection
+    const app = require("./app");
 
-  app.listen(PORT, () => {
-    console.log(`Server running on port ${PORT}`);
-    console.log("Hazel backend started successfully");
-  });
+    const PORT = process.env.PORT || 5004;
 
-} catch (error) {
-  console.error("APPLICATION STARTUP FAILED");
-  console.error(error);
-}
+    app.listen(PORT, () => {
+      console.log(`Server running on port ${PORT}`);
+      console.log("Hazel backend started successfully");
+    });
+
+  } catch (error) {
+    console.error("APPLICATION STARTUP FAILED");
+    console.error(error);
+
+    process.exit(1);
+  }
+};
+
+startServer();

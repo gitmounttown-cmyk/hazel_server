@@ -30,7 +30,22 @@ app.use (
   })
 );
 
-app.use (express.json ());
+// API response time monitoring
+app.use((req, res, next) => {
+  const start = process.hrtime.bigint();
+
+  res.on("finish", () => {
+    const end = process.hrtime.bigint();
+
+    const duration = Number(end - start) / 1_000_000;
+
+    console.log(
+      `[API] ${req.method} ${req.path} | ${res.statusCode} | ${duration.toFixed(2)} ms`
+    );
+  });
+
+  next();
+});
 
 app.use (
   '/api/payments/webhook',
