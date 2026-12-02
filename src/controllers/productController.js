@@ -58,16 +58,19 @@ exports.getAllProducts = async (req, res) => {
       sortCriteria = { createdAt: -1 };
     }
 
-    const total = await Product.countDocuments(filter);
 
-    const products = await Product.find(filter)
-      .populate("categoryId", "name")
-      .populate("brandId", "name")
-      .populate("sizeChartId")
-      .skip(skip)
-      .limit(limit)
-      .sort(sortCriteria)
-      .lean();
+    const [total, products] = await Promise.all([
+      Product.countDocuments(filter),
+
+      Product.find(filter)
+        .populate("categoryId", "name")
+        .populate("brandId", "name")
+        .populate("sizeChartId")
+        .sort(sortCriteria)
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+    ]);
 
     return res.status(200).json({
       success: true,
@@ -87,13 +90,65 @@ exports.getAllProducts = async (req, res) => {
 };
 
 // GET PRODUCT BY ID
+// exports.getProductById = async (req, res) => {
+//   try {
+//     const { productId } = req.params;
+//     const product = await Product.findById({ _id: productId,isActive: true, isDeleted: false })
+//       .populate("categoryId", "name")
+//       .populate("brandId", "name")
+//       .populate("sizeChartId");
+
+//     if (!product) {
+//       return res.status(404).json({
+//         success: false,
+//         message: "Product not found",
+//       });
+//     }
+
+//     const relatedProducts = await Product.find({
+//       categoryId: product.categoryId,
+//       brandId: product.brandId,
+//       _id: { $ne: product._id },
+//       isActive: true,
+//       isDeleted: false,
+//     })
+//       .populate("categoryId")
+//       .populate("brandId")
+//       .limit(5);
+
+//     return res.status(200).json({
+//       success: true,
+//       data: { ...product.toObject(), relatedProducts },
+//     });
+//   } catch (error) {
+//     console.error("Error in getProductById:", error);
+//     return res.status(500).json({
+//       success: false,
+//       message: error.message || "Failed to fetch product details",
+//     });
+//   }
+// };
+
 exports.getProductById = async (req, res) => {
   try {
     const { productId } = req.params;
-    const product = await Product.findById({ _id: productId,isActive: true, isDeleted: false })
-      .populate("categoryId", "name")
-      .populate("brandId", "name")
-      .populate("sizeChartId");
+
+    // Fetch main product with categoryId and brandId
+    const product = await Product.findOne({
+      _id: productId,
+      isActive: true,
+      isDeleted: false,
+    })
+      .select(`
+        name
+        description.about
+        rating
+        reviewCount
+        categoryId
+        brandId
+        variants
+      `)
+      .lean();
 
     if (!product) {
       return res.status(404).json({
@@ -102,23 +157,42 @@ exports.getProductById = async (req, res) => {
       });
     }
 
+    // These are ObjectIds because we are not populating them
+    const categoryId = product.categoryId;
+    const brandId = product.brandId;
+
+    // Fetch related products
     const relatedProducts = await Product.find({
-      categoryId: product.categoryId,
-      brandId: product.brandId,
+      categoryId,
+      brandId,
       _id: { $ne: product._id },
       isActive: true,
       isDeleted: false,
     })
-      .populate("categoryId")
-      .populate("brandId")
-      .limit(5);
+      .select(`
+        name
+        rating
+        reviewCount
+        variants.color
+        variants.fabric
+        variants.price
+        variants.discountPrice
+        variants.media.imageURL
+      `)
+      .limit(5)
+      .lean();
 
     return res.status(200).json({
       success: true,
-      data: { ...product.toObject(), relatedProducts },
+      data: {
+        ...product,
+        relatedProducts,
+      },
     });
+
   } catch (error) {
     console.error("Error in getProductById:", error);
+
     return res.status(500).json({
       success: false,
       message: error.message || "Failed to fetch product details",
@@ -126,67 +200,10 @@ exports.getProductById = async (req, res) => {
   }
 };
 
+
+
+
 // CREATE PRODUCT
-// exports.createProduct = async (req, res) => {
-//   try {
-//     const { categoryId, brandId, name, description, variants, isActive } = req.body;
-
-//     if (!name || !brandId) {
-//       return res.status(400).json({
-//         success: false,
-//         message: "Product Name and Brand are required",
-//       });
-//     }
-
-//     let parsedDescription = {};
-//     if (description) {
-//       parsedDescription = typeof description === "string" ? JSON.parse(description) : description;
-//     }
-
-//     let parsedVariants = [];
-//     if (variants) {
-//       parsedVariants = typeof variants === "string" ? JSON.parse(variants) : variants;
-//     }
-
-//     if (req.files && req.files.length > 0 && parsedVariants.length > 0) {
-//       const uploadedMedia = req.files.map((file) => ({
-//         imageURL: formatMediaPath(file),
-//         type: file.mimetype.startsWith("video/") ? "video" : "image",
-//       }));
-
-//       if (!parsedVariants[0].media) parsedVariants[0].media = [];
-//       parsedVariants[0].media.push(...uploadedMedia);
-//     }
-
-//     const newProduct = new Product({
-//       categoryId: categoryId || null,
-//       brandId,
-//       name,
-//       description: parsedDescription,
-//       variants: parsedVariants,
-//       isActive: isActive !== undefined ? isActive : true,
-//     });
-
-//     await newProduct.save();
-
-//     const populatedProduct = await Product.findById(newProduct._id)
-//       .populate("categoryId", "name")
-//       .populate("brandId", "name");
-
-//     return res.status(201).json({
-//       success: true,
-//       message: "Product created successfully",
-//       data: populatedProduct,
-//     });
-//   } catch (error) {
-//     console.error("Error in createProduct:", error);
-//     return res.status(500).json({
-//       success: false,
-//       message: error.message || "Failed to create product",
-//     });
-//   }
-// };
-
 exports.createProduct = async (req, res) => {
   try {
     const {
@@ -403,68 +420,7 @@ exports.createProduct = async (req, res) => {
   }
 };
 
-
-
 // UPDATE PRODUCT
-// exports.updateProduct = async (req, res) => {
-//   try {
-//     const { productId } = req.params;
-//     const { categoryId, brandId, name, description, variants, isActive } = req.body;
-
-//     const product = await Product.findById(productId);
-//     if (!product) {
-//       return res.status(404).json({
-//         success: false,
-//         message: "Product not found",
-//       });
-//     }
-
-//     if (name) product.name = name;
-//     if (brandId) product.brandId = brandId;
-//     if (categoryId !== undefined) product.categoryId = categoryId || null;
-//     if (isActive !== undefined) product.isActive = isActive;
-
-//     if (description) {
-//       product.description = typeof description === "string" ? JSON.parse(description) : description;
-//     }
-
-//     if (variants) {
-//       const parsedVariants = typeof variants === "string" ? JSON.parse(variants) : variants;
-
-//       if (req.files && req.files.length > 0 && parsedVariants.length > 0) {
-//         const uploadedMedia = req.files.map((file) => ({
-//           imageURL: formatMediaPath(file),
-//           type: file.mimetype.startsWith("video/") ? "video" : "image",
-//         }));
-
-//         if (!parsedVariants[0].media) parsedVariants[0].media = [];
-//         parsedVariants[0].media.push(...uploadedMedia);
-//       }
-
-//       product.variants = parsedVariants;
-//     }
-
-//     await product.save();
-
-//     const updatedProduct = await Product.findById(productId)
-//       .populate("categoryId", "name")
-//       .populate("brandId", "name");
-
-//     return res.status(200).json({
-//       success: true,
-//       message: "Product updated successfully",
-//       data: updatedProduct,
-//     });
-//   } catch (error) {
-//     console.error("Error in updateProduct:", error);
-//     return res.status(500).json({
-//       success: false,
-//       message: error.message || "Failed to update product",
-//     });
-//   }
-// };
-
-
 exports.updateProduct = async (req, res) => {
   try {
     const {

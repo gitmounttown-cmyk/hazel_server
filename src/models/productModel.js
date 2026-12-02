@@ -442,4 +442,12 @@ ProductSchema.pre("save", function () {
     totalQuantity > 0 ? "In Stock" : "Out of Stock";
 });
 
+// Product listing index
+ProductSchema.index({
+  categoryId: 1,
+  isActive: 1,
+  isDeleted: 1,
+  createdAt: -1,
+});
+
 module.exports = mongoose.model("Product", ProductSchema);
