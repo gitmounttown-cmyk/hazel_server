@@ -13,6 +13,7 @@ const {
   getProductById,
   updateProduct,
   deleteProduct,
+  getShopProducts,
 } = require("../controllers/productController");
 
 
@@ -69,6 +70,7 @@ router.delete(
   deleteProduct
 );
 
+router.get("/shop/all", getShopProducts);
 
 // ============================================================
 // GET PRODUCT BY ID

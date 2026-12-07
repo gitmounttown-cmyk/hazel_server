@@ -836,3 +836,100 @@ exports.uploadProductMediaHandler = async (req, res) => {
     });
   }
 };
+
+
+// GET SHOP PRODUCTS (LIGHTWEIGHT)
+
+exports.getShopProducts = async (req, res) => {
+  try {
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.max(1, parseInt(req.query.limit, 10) || 24);
+    const skip = (page - 1) * limit;
+
+    const filter = {
+      isActive: true,
+      isDeleted: false,
+    };
+
+    if (req.query.categoryId) {
+      filter.categoryId = req.query.categoryId;
+    }
+
+    if (req.query.subCategoryId) {
+      filter.subCategoryId = req.query.subCategoryId;
+    }
+
+    if (req.query.brandId) {
+      filter.brandId = req.query.brandId;
+    }
+
+    if (req.query.search) {
+      filter.name = {
+        $regex: req.query.search,
+        $options: "i",
+      };
+    }
+
+    // Size filtering will happen in React, not in MongoDB.
+
+    if (req.query.fabric) {
+      const fabricsArray = req.query.fabric
+        .split(",")
+        .map((f) => f.trim());
+
+      filter["variants.fabric"] = { $in: fabricsArray };
+    }
+
+    if (req.query.sleeve) {
+      const sleevesArray = req.query.sleeve
+        .split(",")
+        .map((s) => s.trim());
+
+      filter["variants.sleeveStyle"] = { $in: sleevesArray };
+    }
+
+    // SORTING
+    let sortCriteria = { createdAt: -1 };
+
+    const sortBy = req.query.sort;
+
+    if (sortBy === "price_low") {
+      sortCriteria = { "variants.price": 1 };
+    } else if (sortBy === "price_high") {
+      sortCriteria = { "variants.price": -1 };
+    } else if (sortBy === "rating") {
+      sortCriteria = { rating: -1 };
+    } else if (sortBy === "newest") {
+      sortCriteria = { createdAt: -1 };
+    }
+
+    const [total, products] = await Promise.all([
+      Product.countDocuments(filter),
+
+      Product.find(filter)
+        .select("name rating categoryId variants createdAt")
+        .populate("categoryId", "name")
+        .sort(sortCriteria)
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      count: products.length,
+      total,
+      page,
+      pages: Math.ceil(total / limit) || 1,
+      data: products,
+    });
+  } catch (error) {
+    console.error("Error in getShopProducts:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Failed to retrieve shop products",
+    });
+  }
+};
+
