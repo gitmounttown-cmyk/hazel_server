@@ -210,118 +210,15 @@ const handlePaymentCompletionNotifications = async (order, req) => {
 };
 
 
+const velocityService = require("../services/velocityService");
+
 const triggerVelocityManifest = async (order, shippingAddress, items, user) => {
   try {
-    let token = process.env.VELOCITY_AUTH_TOKEN || "";
-    if (token) {
-      token = token.trim();
-      if (!token.startsWith("Bearer ")) {
-        token = `Bearer ${token}`;
-      }
-    }
-
-    if (!token) {
-      console.error("❌ Velocity Error: VELOCITY_AUTH_TOKEN is missing in .env");
-      return { success: false, error: "Token missing" };
-    }
-
-    let formattedItems = (items || []).map((item) => {
-      const pName = item.productName || item.name || "Product Item";
-      const generatedSku =
-        item.sku && String(item.sku).trim() !== ""
-          ? String(item.sku).trim()
-          : `SKU-${pName.replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 6)}-${item.size || "STD"}`;
-
-      return {
-        name: pName,
-        sku: generatedSku,
-        units: Number(item.quantity || item.units || 1),
-        selling_price: Number(item.sellingPrice || item.price || 1),
-        discount: 0,
-        tax: 0,
-      };
-    });
-
-    const customerPhone = String(
-      shippingAddress?.mobileNumber || shippingAddress?.phone || user?.mobileNumber || "9999999999"
-    ).replace(/\D/g, "").slice(-10);
-
-    const customerPincode = String(
-      shippingAddress?.pincode || "641301"
-    ).replace(/\D/g, "").slice(0, 6);
-
-    const payload = {
-      order_id: String(order.orderNumber || order._id),
-      order_date: new Date(order.createdAt || Date.now()).toISOString().slice(0, 16).replace("T", " "),
-      carrier_id: "",
-      warehouse_id: process.env.VELOCITY_WAREHOUSE_ID || "WHZUCD",
-      pickup_location: process.env.VELOCITY_PICKUP_LOCATION || "SBS TEXTILES",
-      billing_customer_name: shippingAddress?.name || shippingAddress?.fullName || user?.name || "Customer",
-      billing_last_name: "",
-      billing_address: shippingAddress?.addressLine1 || shippingAddress?.houseNo || shippingAddress?.address || "Address Line 1",
-      billing_city: shippingAddress?.city || "Coimbatore",
-      billing_pincode: customerPincode,
-      billing_state: shippingAddress?.state || "Tamil Nadu",
-      billing_country: shippingAddress?.country || "India",
-      billing_email: user?.email || shippingAddress?.email || order?.customerEmail || "customer@example.com",
-      billing_phone: customerPhone,
-      shipping_is_billing: true,
-      print_label: true,
-      order_items: formattedItems,
-      payment_method: order.paymentMethod === "COD" ? "COD" : "PREPAID",
-      sub_total: Number(order.subtotal || order.totalAmount || 1),
-      cod_collectible: order.paymentMethod === "COD" ? Number(order.totalAmount || 0) : 0,
-      length: 10,
-      breadth: 10,
-      height: 10,
-      weight: 0.5,
-    };
-
-    console.log("🚀 [VELOCITY ONLINE REQUEST]:", JSON.stringify(payload, null, 2));
-
-    const response = await axios.post(
-      "https://shazam.velocity.in/custom/api/v1/forward-order-orchestration",
-      payload,
-      {
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: token,
-        },
-      }
-    );
-
-    console.log("✅ [VELOCITY ONLINE RESPONSE]:", JSON.stringify(response.data, null, 2));
-
-    const result = response.data;
-
-    if (result.status === 1 && result.payload) {
-      const p = result.payload;
-      const shipment = await VelocityShipment.create({
-        orderNumber: String(order.orderNumber || order._id),
-        velocityOrderId: p.order_id,
-        shipmentId: p.shipment_id,
-        awbCode: p.awb_code || "",
-        courierCompanyId: p.courier_company_id || "",
-        courierName: p.courier_name || "",
-        labelUrl: p.label_url || "",
-        manifestUrl: p.manifest_url || "",
-        shippingAddress: {
-          name: shippingAddress?.name,
-          phone: customerPhone,
-          address: shippingAddress?.addressLine1,
-          city: shippingAddress?.city,
-          state: shippingAddress?.state,
-          pincode: customerPincode,
-        },
-      });
-      return { success: true, awbCode: p.awb_code, courierName: p.courier_name, shipment };
-    }
-
-    console.error("❌ Velocity Online Manifest Rejected:", result);
-    return { success: false, data: result };
+    const manifestRes = await velocityService.manifestOrder(order._id || order);
+    return manifestRes;
   } catch (error) {
-    console.error("❌ Velocity Manifest Error Details:", error.response?.data || error.message);
-    return { success: false, error: error.response?.data || error.message };
+    console.error("❌ Velocity Manifest Error Details:", error.message);
+    return { success: false, error: error.message };
   }
 };
 
@@ -997,40 +894,49 @@ exports.getPaymentByOrder = async (req, res) => {
     const { orderId } = req.params;
     const userId = getUserId(req);
 
-    if (!isValidObjectId(orderId)) {
+    if (!orderId) {
       return res.status(400).json({
         success: false,
-        message: "Valid order ID is required.",
+        message: "Order ID or order number is required.",
       });
     }
 
-    const paymentQuery = { ecommerceOrder: orderId };
-    if (userId) {
+    const cleanId = String(orderId).trim().replace(/^#/, "");
+    const isObjectId = isValidObjectId(cleanId);
+
+    const orderQuery = isObjectId
+      ? { $or: [{ _id: cleanId }, { orderNumber: cleanId }] }
+      : { orderNumber: { $regex: new RegExp(`^#?${cleanId}$`, "i") } };
+
+    const order = await Order.findOne(orderQuery)
+      .populate("items")
+      .populate("user", "name email mobileNumber");
+
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        message: "Order not found with the provided identifier.",
+      });
+    }
+
+    // Payment query by order reference
+    const paymentQuery = { ecommerceOrder: order._id };
+    if (userId && req.user?.role !== "admin") {
       paymentQuery.userId = userId;
     }
 
     const payment = await Payment.findOne(paymentQuery);
 
-    if (!payment) {
-      return res.status(404).json({
-        success: false,
-        message: "Payment details not found for this order.",
-      });
-    }
-
-    // Also fetch the associated order to get the delivery name & total amount
-    const order = await Order.findById(orderId).populate("items");
-
     return res.status(200).json({
       success: true,
-      payment,
-      order: order || null,
+      order,
+      payment: payment || null,
     });
   } catch (error) {
     console.error("GET PAYMENT BY ORDER ERROR:", error);
     return res.status(500).json({
       success: false,
-      message: error.message || "Failed to retrieve payment details.",
+      message: error.message || "Failed to retrieve order payment details.",
     });
   }
 };

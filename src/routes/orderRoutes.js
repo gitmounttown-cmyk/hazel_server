@@ -32,10 +32,10 @@ router.get(
   getUserOverview
 );
 
-// COD order
+// COD order (supports both logged-in users and guests)
 router.post(
   "/create",
-  verifyToken,
+  optionalAuth,
   createOrder
 );
 
@@ -67,10 +67,10 @@ router.post(
   sendInvoiceNotification
 );
 
-// Single order
+// Single order (supports both logged-in users and guests)
 router.get(
   "/:id",
-  verifyToken,
+  optionalAuth,
   getOrderById
 );
 

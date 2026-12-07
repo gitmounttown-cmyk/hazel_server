@@ -1890,123 +1890,17 @@ const {
   decreaseStockAfterPayment,
 } = require("../services/inventoryService");
 
-const VELOCITY_BASE_URL = process.env.VELOCITY_BASE_URL || "https://shazam.velocity.in";
+const velocityService = require("../services/velocityService");
 
 // =============================================================
 // VELOCITY MANIFEST HELPER FOR COD ORDERS
 // =============================================================
 const triggerVelocityManifest = async (order, shippingAddress, items, user) => {
   try {
-    let token = process.env.VELOCITY_AUTH_TOKEN || "";
-    if (token) {
-      token = token.trim();
-      if (!token.startsWith("Bearer ")) {
-        token = `Bearer ${token}`;
-      }
-    }
-
-    if (!token) {
-      console.error("❌ Velocity Error: VELOCITY_AUTH_TOKEN is missing in .env");
-      return { success: false, error: "Token missing" };
-    }
-
-    let formattedItems = (items || []).map((item) => {
-      const pName = item.productName || item.name || "Product";
-      const generatedSku =
-        item.sku && String(item.sku).trim() !== ""
-          ? String(item.sku).trim()
-          : `SKU-${pName.replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 6)}-${item.size || "STD"}`;
-
-      return {
-        name: pName,
-        sku: generatedSku,
-        units: Number(item.quantity || item.units || 1),
-        selling_price: Number(item.sellingPrice || item.price || order.totalAmount || 1),
-        discount: 0,
-        tax: 0,
-      };
-    });
-
-    const customerPhone = String(
-      shippingAddress?.mobileNumber || user?.mobileNumber || "9999999999"
-    ).replace(/\D/g, "").slice(-10);
-
-    const customerPincode = String(
-      shippingAddress?.pincode || "641301"
-    ).replace(/\D/g, "").slice(0, 6);
-
-    const payload = {
-      order_id: String(order.orderNumber || order._id),
-      order_date: new Date(order.createdAt || Date.now()).toISOString().slice(0, 16).replace("T", " "),
-      carrier_id: "",
-      warehouse_id: process.env.VELOCITY_WAREHOUSE_ID || "WHZUCD",
-      pickup_location: process.env.VELOCITY_PICKUP_LOCATION || "SBS TEXTILES",
-      billing_customer_name: shippingAddress?.name || user?.name || "Customer",
-      billing_last_name: "",
-      billing_address: shippingAddress?.addressLine1 || "Address Line 1",
-      billing_city: shippingAddress?.city || "Coimbatore",
-      billing_pincode: customerPincode,
-      billing_state: shippingAddress?.state || "Tamil Nadu",
-      billing_country: shippingAddress?.country || "India",
-      billing_email: user?.email || shippingAddress?.email || order?.customerEmail || "customer@example.com",
-      billing_phone: customerPhone,
-      shipping_is_billing: true,
-      print_label: true,
-      order_items: formattedItems,
-      payment_method: "COD",
-      sub_total: Number(order.subtotal || order.totalAmount || 1),
-      cod_collectible: Number(order.totalAmount || 0),
-      length: 10,
-      breadth: 10,
-      height: 10,
-      weight: 0.5,
-    };
-
-    console.log("🚀 [VELOCITY COD REQUEST]:", JSON.stringify(payload, null, 2));
-
-    const response = await axios.post(
-      `${VELOCITY_BASE_URL}/custom/api/v1/forward-order-orchestration`,
-      payload,
-      {
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: token,
-        },
-      }
-    );
-
-    console.log("✅ [VELOCITY COD RESPONSE]:", JSON.stringify(response.data, null, 2));
-
-    const result = response.data;
-
-    if (result.status === 1 && result.payload) {
-      const p = result.payload;
-      const shipment = await VelocityShipment.create({
-        orderNumber: String(order.orderNumber || order._id),
-        velocityOrderId: p.order_id,
-        shipmentId: p.shipment_id,
-        awbCode: p.awb_code || "",
-        courierCompanyId: p.courier_company_id || "",
-        courierName: p.courier_name || "",
-        labelUrl: p.label_url || "",
-        manifestUrl: p.manifest_url || "",
-        shippingAddress: {
-          name: shippingAddress?.name,
-          phone: customerPhone,
-          address: shippingAddress?.addressLine1,
-          city: shippingAddress?.city,
-          state: shippingAddress?.state,
-          pincode: customerPincode,
-        },
-      });
-      return { success: true, awbCode: p.awb_code, shipment };
-    }
-
-    console.error("❌ Velocity COD Manifest Rejected:", result);
-    return { success: false, data: result };
+    return await velocityService.manifestOrder(order._id || order);
   } catch (error) {
-    console.error("❌ Velocity COD Manifest Error Details:", error.response?.data || error.message);
-    return { success: false, error: error.response?.data || error.message };
+    console.error("❌ Velocity COD Manifest Error Details:", error.message);
+    return { success: false, error: error.message };
   }
 };
 
@@ -2119,20 +2013,20 @@ exports.createOrder = async (
     await mongoose.startSession();
 
   try {
-    const userId =
-      getUserId(req);
+    const userId = getUserId(req);
+    const guestId = req.body.guestId || req.headers["x-guest-id"] || null;
 
-    if (!userId) {
+    if (!userId && !guestId) {
       return res.status(401).json({
         success: false,
-        message:
-          "Authentication required.",
+        message: "Authentication required or guest identifier missing.",
       });
     }
 
     const {
       items,
       addressId,
+      deliveryAddress,
       paymentMethod = "COD",
       couponCode = "",
       customerNote = "",
@@ -2171,67 +2065,88 @@ exports.createOrder = async (
       });
     }
 
-    if (
-      !addressId ||
-      !mongoose.Types.ObjectId.isValid(
-        addressId
-      )
-    ) {
-      return res.status(400).json({
-        success: false,
-        message:
-          "Valid Address ID is required.",
-      });
-    }
-
     session.startTransaction();
 
     // =========================================================
     // ADDRESS
     // =========================================================
 
-    const address =
-      await Address.findOne({
+    let shippingAddress = null;
+
+    if (deliveryAddress) {
+      const line1 = [
+        deliveryAddress.houseNo || deliveryAddress.addressLine1 || deliveryAddress.address,
+        deliveryAddress.street,
+      ]
+        .filter(Boolean)
+        .join(", ");
+
+      const line2 = [
+        deliveryAddress.area || deliveryAddress.addressLine2,
+        deliveryAddress.landmark,
+      ]
+        .filter(Boolean)
+        .join(", ");
+
+      shippingAddress = {
+        name: deliveryAddress.fullName || deliveryAddress.name || "Customer",
+        mobileNumber: deliveryAddress.mobileNumber || deliveryAddress.phone || "",
+        addressLine1: line1 || "Address Line 1",
+        addressLine2: line2 || "",
+        district: deliveryAddress.district || "",
+        city: deliveryAddress.city || "Coimbatore",
+        state: deliveryAddress.state || "Tamil Nadu",
+        pincode: String(deliveryAddress.pincode || "641301").slice(0, 6),
+        country: deliveryAddress.country || "India",
+      };
+    } else if (addressId && mongoose.Types.ObjectId.isValid(addressId)) {
+      const addressQuery = {
         _id: addressId,
-        user: userId,
         isActive: true,
-      }).session(session);
+      };
+      if (userId) {
+        addressQuery.user = userId;
+      }
 
-    if (!address) {
-      throw new Error(
-        "Address not found or inactive."
-      );
+      const address = await Address.findOne(addressQuery).session(session);
+
+      if (!address) {
+        throw new Error(
+          "Address not found or inactive."
+        );
+      }
+
+      const addressLine1 = [
+        address.houseNo,
+        address.street,
+      ]
+        .filter(Boolean)
+        .join(", ");
+
+      const addressLine2 = [
+        address.area,
+        address.landmark,
+      ]
+        .filter(Boolean)
+        .join(", ");
+
+      shippingAddress = {
+        name: address.fullName,
+        mobileNumber: address.mobileNumber,
+        addressLine1,
+        addressLine2,
+        district: address.district || "",
+        city: address.city,
+        state: address.state,
+        pincode: address.pincode,
+        country: address.country || "India",
+      };
+    } else {
+      return res.status(400).json({
+        success: false,
+        message: "Valid Address ID or deliveryAddress is required.",
+      });
     }
-
-    const addressLine1 = [
-      address.houseNo,
-      address.street,
-    ]
-      .filter(Boolean)
-      .join(", ");
-
-    const addressLine2 = [
-      address.area,
-      address.landmark,
-    ]
-      .filter(Boolean)
-      .join(", ");
-
-    const shippingAddress = {
-      name: address.fullName,
-      mobileNumber:
-        address.mobileNumber,
-      addressLine1,
-      addressLine2,
-      district:
-        address.district || "",
-      city: address.city,
-      state: address.state,
-      pincode: address.pincode,
-      country:
-        address.country ||
-        "India",
-    };
 
     // =========================================================
     // PROCESS ITEMS
@@ -2565,7 +2480,8 @@ exports.createOrder = async (
       await Order.create(
         [
           {
-            user: userId,
+            user: userId || null,
+            guestId: userId ? null : guestId || null,
 
             shippingAddress,
 
@@ -2805,26 +2721,35 @@ exports.createOrder = async (
       );
     }
 
+    // Clear active cart for user or guest
+    try {
+      const Cart = require("../models/cartModel");
+      const cartQuery = { status: "active" };
+      if (userId) {
+        cartQuery.userId = userId;
+      } else if (guestId) {
+        cartQuery.guestId = guestId;
+      }
+      await Cart.findOneAndUpdate(cartQuery, {
+        $set: { items: [], totalItems: 0, totalAmount: 0, status: "ordered" },
+      });
+    } catch (cartErr) {
+      console.warn("Cart clearing warning:", cartErr.message);
+    }
+
     // NON-BLOCKING BACKGROUND VELOCITY MANIFESTATION FOR COD ORDERS
-    const userLookup = (userId && mongoose.Types.ObjectId.isValid(userId)) ? User.findById(userId) : Promise.resolve(null);
-    userLookup
-      .then((userObj) => {
-        triggerVelocityManifest(order, order.shippingAddress, createdOrderItemsForVelocity, userObj)
-          .then((velocityRes) => {
-            if (velocityRes?.success && velocityRes?.awbCode) {
-              order.trackingNumber = velocityRes.awbCode;
-              order.courierName = velocityRes.shipment?.courierName || "";
-              order.trackingUrl = velocityRes.shipment?.labelUrl || "";
-              order.velocityError = "";
-              order.save();
-            } else if (velocityRes?.error) {
-              order.velocityError = typeof velocityRes.error === "object" ? JSON.stringify(velocityRes.error) : String(velocityRes.error);
-              order.save();
-            }
-          })
-          .catch((vErr) => console.error("Velocity COD Manifestation error:", vErr.message));
-      })
-      .catch((userErr) => console.error("User lookup error:", userErr.message));
+    setImmediate(() => {
+      velocityService
+        .manifestOrder(order._id)
+        .then((velocityRes) => {
+          if (velocityRes?.success && velocityRes?.awbCode) {
+            console.log(`✅ [COD VELOCITY MANIFESTED]: Order #${order.orderNumber} | AWB: ${velocityRes.awbCode}`);
+          } else {
+            console.warn(`⚠️ [COD VELOCITY MANIFESTATION WARNING]: ${velocityRes?.error}`);
+          }
+        })
+        .catch((vErr) => console.error("Velocity COD Manifestation error:", vErr.message));
+    });
 
     const populatedOrder =
       await Order.findById(
@@ -3008,40 +2933,43 @@ exports.getOrderById = async (
   res
 ) => {
   try {
-    const userId =
-      getUserId(req);
+    const userId = getUserId(req);
+    const guestId = req.query.guestId || req.headers["x-guest-id"] || null;
+    const { id } = req.params;
 
-    const query = {
-      _id:
-        req.params.id,
-      isDeleted:
-        false,
-    };
-
-    if (
-      req.user?.role !==
-      "admin"
-    ) {
-      query.user =
-        userId;
+    if (!id) {
+      return res.status(400).json({
+        success: false,
+        message: "Order ID or order number is required.",
+      });
     }
 
-    const order =
-      await Order.findOne(
-        query
-      )
-        .populate("items")
-        .populate(
-          "user",
-          "name email mobileNumber"
-        )
-        .populate(
-          "coupon",
-          "code discountType discountValue"
-        )
-        .populate(
-          "payment"
-        );
+    const cleanId = String(id).trim().replace(/^#/, "");
+    const isObjectId = mongoose.Types.ObjectId.isValid(cleanId);
+
+    const query = {
+      isDeleted: false,
+    };
+
+    if (isObjectId) {
+      query.$or = [{ _id: cleanId }, { orderNumber: cleanId }];
+    } else {
+      query.orderNumber = { $regex: new RegExp(`^#?${cleanId}$`, "i") };
+    }
+
+    if (req.user?.role !== "admin") {
+      if (userId) {
+        query.user = userId;
+      } else if (guestId) {
+        query.guestId = guestId;
+      }
+    }
+
+    const order = await Order.findOne(query)
+      .populate("items")
+      .populate("user", "name email mobileNumber")
+      .populate("coupon", "code discountType discountValue")
+      .populate("payment");
 
     if (!order) {
       return res.status(404).json({
