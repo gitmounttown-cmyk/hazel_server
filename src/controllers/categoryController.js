@@ -227,7 +227,7 @@ const getCategoryById = async (req, res) => {
 const updateCategory = async (req, res) => {
   try {
     const { id } = req.params;
-    const { name } = req.body;
+    const { name, displayOrder } = req.body;
 
     // ======================================================
     // VALIDATE OBJECT ID
@@ -308,6 +308,14 @@ const updateCategory = async (req, res) => {
       }
 
       category.name = trimmedName;
+    }
+
+    // ======================================================
+    // UPDATE DISPLAY ORDER
+    // ======================================================
+
+    if (displayOrder !== undefined) {
+      category.displayOrder = displayOrder;
     }
 
     // ======================================================

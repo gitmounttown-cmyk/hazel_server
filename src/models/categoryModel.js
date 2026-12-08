@@ -13,6 +13,11 @@ const categorySchema = new mongoose.Schema({
     trim: true,
   },
 
+  displayOrder: {
+    type: Number,
+    required: false,
+  },
+
   createdAt: {
     type: Date,
     default: Date.now,
