@@ -170,7 +170,7 @@ exports.addToCart = async (req, res) => {
             size: size || null,
           },
         ],
-        totalItems: cart.items.length,
+        totalItems: cart?.items?.length || 0,
         totalAmount: Number((effectivePrice * requestedQuantity).toFixed(2)),
         status: "active",
       });
@@ -212,7 +212,7 @@ exports.addToCart = async (req, res) => {
     }
 
     const totals = calculateCartTotals(cart.items);
-    cart.totalItems = cart.items.length;
+    cart.totalItems = cart?.items?.length || 0;
     cart.totalAmount = totals.totalAmount;
 
     await cart.save();
@@ -331,7 +331,7 @@ exports.getCart = async (req, res) => {
       totalAmount += effectivePrice * quantity;
     }
 
-    cart.totalItems = cart.items.length;
+    cart.totalItems = cart?.items?.length || 0;
     cart.totalAmount = Number(totalAmount.toFixed(2));
 
     await cart.save();
@@ -357,7 +357,7 @@ exports.getCart = async (req, res) => {
 exports.updateCartQuantity = async (req, res) => {
   try {
     const userId = getUserId(req);
-    const { productId, variantId, quantity, guestId } = req.body;
+    const { productId, variantId, quantity, guestId, size } = req.body;
 
     if (!userId && !guestId) {
       return res.status(401).json({
@@ -406,7 +406,8 @@ exports.updateCartQuantity = async (req, res) => {
     const item = cart.items.find(
       (cartItem) =>
         cartItem.product.toString() === productId.toString() &&
-        (cartItem.variantId?.toString() === variantId?.toString() || !cartItem.variantId)
+        (cartItem.variantId?.toString() === variantId?.toString() || !cartItem.variantId) &&
+        cartItem.size === (size || null)
     );
 
     if (!item) {
@@ -438,7 +439,7 @@ exports.updateCartQuantity = async (req, res) => {
 
     const totals = calculateCartTotals(cart.items);
     //to show cart total length
-    cart.totalItems = cart.items.length ;
+    cart.totalItems = cart?.items?.length || 0;
     cart.totalAmount = totals.totalAmount;
 
     await cart.save();
@@ -499,7 +500,7 @@ exports.removeFromCart = async (req, res) => {
       });
     }
 
-    const oldLength = cart.items.length;
+    const oldLength = cart?.items?.length || 0;
 
     cart.items = cart.items.filter(
       (item) =>
@@ -518,7 +519,7 @@ exports.removeFromCart = async (req, res) => {
     }
 
     const totals = calculateCartTotals(cart.items);
-    cart.totalItems = cart.items.length;
+    cart.totalItems = cart?.items?.length || 0;
     cart.totalAmount = totals.totalAmount;
 
     await cart.save();
