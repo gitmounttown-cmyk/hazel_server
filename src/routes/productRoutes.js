@@ -14,6 +14,7 @@ const {
   updateProduct,
   deleteProduct,
   getShopProducts,
+  getAdminProductList,
 } = require("../controllers/productController");
 
 
@@ -22,6 +23,12 @@ const {
 // ============================================================
 
 router.get("/all", getAllProducts);
+
+// ============================================================
+// GET ALL PRODUCTS FOR ADMIN
+// ============================================================
+
+router.get("/admin/list", getAdminProductList);
 
 
 // ============================================================

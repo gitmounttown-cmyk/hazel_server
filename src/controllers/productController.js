@@ -89,6 +89,34 @@ exports.getAllProducts = async (req, res) => {
   }
 };
 
+// GET ADMIN PRODUCT LIST
+// GET ALL PRODUCTS FOR ADMIN
+exports.getAdminProductList = async (req, res) => {
+  try {
+    const filter = { isDeleted: false };
+
+    const products = await Product.find(filter)
+      .populate("categoryId")
+      .populate("brandId")
+      .populate("sizeChartId")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return res.status(200).json({
+      success: true,
+      count: products.length,
+      data: products,
+    });
+  } catch (error) {
+    console.error("getAdminProductList error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to retrieve products",
+    });
+  }
+};
+
 // GET PRODUCT BY ID
 // exports.getProductById = async (req, res) => {
 //   try {
@@ -932,4 +960,67 @@ exports.getShopProducts = async (req, res) => {
     });
   }
 };
+
+
+// GET CATEGORY PRODUCTS FOR HOME PAGE
+// exports.getShopProducts = async (req, res) => {
+//   try {
+//     const page = Math.max(1, Number(req.query.page) || 1);
+//     const limit = Math.min(
+//       24,
+//       Math.max(1, Number(req.query.limit) || 24)
+//     );
+
+//     const skip = (page - 1) * limit;
+
+//     const filter = {
+//       isActive: true,
+//       isDeleted: false,
+//     };
+
+//     if (req.query.categoryId) {
+//       filter.categoryId = req.query.categoryId;
+//     }
+
+//     const [total, products] = await Promise.all([
+//       Product.countDocuments(filter),
+
+//       Product.find(filter)
+//         .select(`
+//           name
+//           rating
+//           categoryId
+//           variants.media
+//           variants.thumbnailId
+//           variants.fabric
+//           variants.price
+//           variants.discountPrice
+//           createdAt
+//         `)
+//         .populate("categoryId", "name")
+//         .sort({ createdAt: -1 })
+//         .skip(skip)
+//         .limit(limit)
+//         .lean(),
+//     ]);
+
+//     return res.status(200).json({
+//       success: true,
+//       count: products.length,
+//       total,
+//       page,
+//       pages: Math.ceil(total / limit) || 1,
+//       data: products,
+//     });
+
+//   } catch (error) {
+//     console.error("getShopProducts error:", error);
+
+//     return res.status(500).json({
+//       success: false,
+//       message: "Failed to fetch category products",
+//     });
+//   }
+// };
+
 
