@@ -799,16 +799,13 @@ exports.updateProduct = async (req, res) => {
   }
 };
 
-
-// DELETE PRODUCT
+// PERMANENTLY DELETE PRODUCT
 exports.deleteProduct = async (req, res) => {
   try {
     const { productId } = req.params;
-    const product = await Product.findByIdAndUpdate(
-      productId,
-      { isActive: false, isDeleted: true },
-      { new: true }
-    );
+
+    // Permanently remove product from MongoDB
+    const product = await Product.findByIdAndDelete(productId);
 
     if (!product) {
       return res.status(404).json({
@@ -817,19 +814,22 @@ exports.deleteProduct = async (req, res) => {
       });
     }
 
+    // Delete associated inventory record
     try {
       await Inventory.findOneAndDelete({ productId });
     } catch (invErr) {
-      console.error('Failed to delete inventory record:', invErr);
+      console.error("Failed to delete inventory record:", invErr);
     }
 
     return res.status(200).json({
       success: true,
-      message: "Product deactivated successfully",
+      message: "Product deleted successfully",
       data: product,
     });
+
   } catch (error) {
     console.error("Error in deleteProduct:", error);
+
     return res.status(500).json({
       success: false,
       message: error.message || "Failed to delete product",
